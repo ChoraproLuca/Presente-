@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Livro da Manu — Feito por Lucas</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="overlay-hearts" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="meta">
+        <h1 id="book-title">Livro da Manu</h1>
+        <div id="page-count" class="page-count"></div>
+      </div>
+      <div class="controls-top">
+        <button id="music-toggle" title="Ligar / Desligar música">🎵</button>
+        <button id="fullscreen-btn" title="Tela cheia">⤢</button>
+      </div>
+    </header>
+
+    <main class="book-root">
+      <div id="book-card" class="book-card">
+        <div id="page" class="page">
+          <!-- conteúdo injetado -->
+        </div>
+      </div>
+    </main>
+
+    <nav class="pager">
+      <button id="prev-btn" class="page-btn">◀ Anterior</button>
+      <input id="go-input" type="number" min="0" placeholder="ir p/ pág" />
+      <button id="go-btn">Ir</button>
+      <button id="next-btn" class="page-btn">Próxima ▶</button>
+    </nav>
+
+    <footer class="foot">Feito com ♥ por Lucas</footer>
+  </div>
+
+  <script>
+    // Config
+    const PAGES_URL = 'pages.json';
+    const DEFAULT_BG = ''; // leave blank -> no bg
+    const HEART_OVERLAY = true;
+
+    // UI refs
+    const pageDiv = document.getElementById('page');
+    const pageCountEl = document.getElementById('page-count');
+    const prevBtn = document.getElementById('prev-btn');
+    const nextBtn = document.getElementById('next-btn');
+    const goInput = document.getElementById('go-input');
+    const goBtn = document.getElementById('go-btn');
+    const musicToggle = document.getElementById('music-toggle');
+    const fullscreenBtn = document.getElementById('fullscreen-btn');
+    const bookCard = document.getElementById('book-card');
+
+    let pages = [];
+    let idx = 0;
+
+    // WebAudio: chime for page change (synthesized)
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playChime() {
+      try {
+        const now = audioCtx.currentTime;
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(880, now);
+        o.frequency.exponentialRampToValueAtTime(660, now + 0.08);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(0.08, now + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(now); o.stop(now + 0.35);
+      } catch(e) { /* ignore on mobiles without permission */ }
+    }
+
+    // optional background music element (if user adds assets/music.mp3)
+    let bgAudio = null;
+    function initBgAudioIfExists() {
+      const audio = new Audio('assets/music.mp3');
+      audio.loop = true;
+      audio.volume = 0.25;
+      audio.addEventListener('canplay', () => {
+        bgAudio = audio;
+        musicToggle.disabled = false;
+      });
+      audio.addEventListener('error', () => {
+        musicToggle.disabled = true;
+      });
+    }
+    initBgAudioIfExists();
+
+    musicToggle.addEventListener('click', () => {
+      if (!bgAudio) return alert('Sem arquivo de música em assets/music.mp3 (opcional).');
+      if (bgAudio.paused) {
+        bgAudio.play().catch(()=>{ alert('Toque interagindo primeiro (toque na tela)'); });
+        musicToggle.textContent = '🔊';
+      } else {
+        bgAudio.pause();
+        musicToggle.textContent = '🎵';
+      }
+    });
+
+    fullscreenBtn.addEventListener('click', () => {
+      const el = document.documentElement;
+      if (!document.fullscreenElement) el.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    });
+
+    function renderPage(i, withAnimation = true) {
+      if (!pages.length) return;
+      idx = Math.max(0, Math.min(i, pages.length - 1));
+      const p = pages[idx];
+
+      // background
+      if (p.bg) {
+        bookCard.style.backgroundImage = `url('${p.bg}')`;
+        bookCard.classList.add('has-bg');
+      } else {
+        bookCard.style.backgroundImage = '';
+        bookCard.classList.remove('has-bg');
+      }
+
+      // build html
+      const t = p.text.replace(/\n/g, '<br>');
+      const titleHtml = p.title ? `<h2 class="page-title">${p.title}</h2>` : '';
+      const footerHtml = p.footer ? `<div class="page-footer">${p.footer}</div>` : '';
+      const html = `
+        ${titleHtml}
+        <div class="page-inner">
+          <div class="page-text">${t}</div>
+          ${footerHtml}
+        </div>
+      `;
+
+      if (withAnimation) {
+        pageDiv.classList.remove('flip-in');
+        void pageDiv.offsetWidth; // trigger reflow
+        pageDiv.innerHTML = html;
+        pageDiv.classList.add('flip-in');
+      } else {
+        pageDiv.innerHTML = html;
+      }
+
+      pageCountEl.textContent = `Página ${idx} / ${pages.length - 1}`;
+      prevBtn.disabled = idx === 0;
+      nextBtn.disabled = idx === pages.length - 1;
+
+      // play chime
+      playChime();
+    }
+
+    prevBtn.addEventListener('click', () => { renderPage(idx - 1); });
+    nextBtn.addEventListener('click', () => { renderPage(idx + 1); });
+    goBtn.addEventListener('click', () => {
+      const n = parseInt(goInput.value,10);
+      if (!isNaN(n)) renderPage(n);
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft') prevBtn.click();
+      if (e.key === 'ArrowRight') nextBtn.click();
+    });
+
+    // load pages.json
+    async function loadPages() {
+      try {
+        const res = await fetch(PAGES_URL + '?v=' + Date.now());
+        pages = await res.json();
+        if (!Array.isArray(pages) || pages.length === 0) {
+          pageDiv.innerHTML = '<p class="empty">Sem páginas. Edite pages.json</p>';
+          return;
+        }
+        renderPage(0, false);
+      } catch (err) {
+        pageDiv.innerHTML = '<p class="empty">Erro ao carregar pages.json</p>';
+        console.error(err);
+      }
+    }
+
+    // user interaction to allow audio on mobile
+    document.addEventListener('click', () => {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }, { once: true });
+
+    loadPages();
+  </script>
+</body>
+</html>
